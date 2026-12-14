@@ -1,0 +1,31 @@
+name: Build CanvasFix IPA
+on: [workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Patch and Build
+        run: |
+          python3 -c '
+          import os, glob, uuid, re
+          p = glob.glob("CanvasApp/*.xcodeproj/project.pbxproj")[0]
+          c = open(p).read()
+          fs = [(f, os.path.relpath(os.path.join(r, f), "CanvasApp")) for r, d, fl in os.walk(".") for f in fl if f.endswith((".m", ".c")) and f not in c]
+          for fn, rp in fs:
+              f1, f2 = uuid.uuid4().hex[:24].upper(), uuid.uuid4().hex[:24].upper()
+              ft = "sourcecode.c.objc" if fn.endswith(".m") else "sourcecode.c.c"
+              c = c.replace("/* Begin PBXBuildFile section */\n", f"/* Begin PBXBuildFile section */\n\t\t{f2} /* {fn} in Sources */ = {{isa = PBXBuildFile; fileRef = {f1} /* {fn} */; }};\n", 1)
+              c = c.replace("/* Begin PBXFileReference section */\n", f"/* Begin PBXFileReference section */\n\t\t{f1} /* {fn} */ = {{isa = PBXFileReference; lastKnownFileType = {ft}; path = \"{rp}\"; sourceTree = \"<group>\"; }};\n", 1)
+              c = re.sub(r"(isa = PBXSourcesBuildPhase;[^}]*?files = \(\n)", rf"\1\t\t\t\t{f2} /* {fn} in Sources */,\n", c, count=1)
+          open(p, "w").write(c)
+          '
+          cd CanvasApp
+          PROJ=$(find . -maxdepth 1 -name "*.xcodeproj" | head -n 1)
+          SCHEME=$(xcodebuild -list -project "$PROJ" | awk '/Schemes:/{getline; print $1}')
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release -sdk iphoneos -derivedDataPath ../build OTHER_LDFLAGS="-ObjC" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          mkdir -p ../Payload && cp -r ../build/Build/Products/Release-iphoneos/*.app ../Payload/ && cd .. && zip -r CanvasFix.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CanvasFix-IPA
+          path: CanvasFix.ipa
